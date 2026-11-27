@@ -4,7 +4,7 @@
   "use strict";
   const D = window.TB_DATA;
   const $ = (s) => document.querySelector(s);
-  const DEFAULT_MODEL = "gemini-3.8-flash", FALLBACK_MODEL = "gemini-2.5-flash";
+  const DEFAULT_MODEL = "gemini-3.8-flash";
   const LS = {
     get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -94,7 +94,15 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
   // Cài đặt
   const dlg = $("#dlgSettings");
   $("#btnSettings").onclick = () => { $("#apiKey").value = LS.get("tb_key", ""); $("#model").value = getModel(); dlg.showModal(); };
-  $("#btnSaveKey").onclick = () => { LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model3", $("#model").value || DEFAULT_MODEL); status("Đã lưu cài đặt AI."); };
+  $("#btnSaveKey").onclick = async () => {
+    LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model3", $("#model").value || DEFAULT_MODEL); LS.set("tb_bad", "{}");
+    status("Đang kiểm tra khóa…", "busy");
+    const list = await listModels(true);
+    if (!list) { status("Không kiểm tra được khóa. Kiểm tra lại khóa hoặc mạng Internet.", "err"); return; }
+    const ok = PREF.filter((m) => list.includes(m));
+    const sel = $("#model").value;
+    status("Khóa hợp lệ. " + (list.includes(sel) ? "Dùng " + sel + "." : sel + " không có với khóa này – trang sẽ tự dùng " + (ok[0] || "bản Flash mới nhất") + ".") );
+  };
 
   /* ---------- Ảnh ---------- */
   function loadImage(file) {
@@ -184,20 +192,56 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
   };
 
   /* ---------- Gọi Gemini ---------- */
+  // Thứ tự ưu tiên khi tự chọn mô hình (bản Flash: nhanh, đủ tốt để viết tin)
+  const PREF = ["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-flash-latest",
+    "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash", "gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
+  const API = "https://generativelanguage.googleapis.com/v1beta/models";
+  // Hỏi Google: khóa này dùng được những mô hình nào (lưu 1 ngày)
+  async function listModels(force) {
+    const key = LS.get("tb_key", "");
+    if (!key) return null;
+    try {
+      const c = JSON.parse(LS.get("tb_models", "null"));
+      if (!force && c && c.key === key.slice(-6) && Date.now() - c.t < 864e5) return c.list;
+    } catch {}
+    try {
+      const r = await fetch(API + "?pageSize=1000", { headers: { "x-goog-api-key": key } });
+      if (!r.ok) return null;
+      const d = await r.json();
+      const list = (d.models || []).filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map((m) => m.name.replace(/^models\//, ""));
+      LS.set("tb_models", JSON.stringify({ key: key.slice(-6), t: Date.now(), list }));
+      return list;
+    } catch { return null; }
+  }
+  const badMap = () => { try { return JSON.parse(LS.get("tb_bad", "{}")) || {}; } catch { return {}; } };
+  function markBad(model, ms) { const b = badMap(); b[model] = Date.now() + ms; LS.set("tb_bad", JSON.stringify(b)); }
+
   async function callGemini(sys, parts) {
-    let model = getModel();
-    // nếu mô hình đã chọn vừa lỗi hết lượt/trả phí trong 1 giờ qua thì đi thẳng bản dự phòng, khỏi chờ 2 lần
-    const until = +LS.get("tb_fb_until", 0);
-    if (model !== FALLBACK_MODEL && until > Date.now() && LS.get("tb_fb_model", "") === model) model = FALLBACK_MODEL;
-    try { return await callModel(model, sys, parts); }
-    catch (e) {
-      if (model !== FALLBACK_MODEL && e.fallback) {
-        LS.set("tb_fb_until", String(Date.now() + 3600e3)); LS.set("tb_fb_model", model);
-        busy("Mô hình " + model + " chưa dùng được với khóa này – đang viết bằng Gemini 2.5 Flash");
-        return await callModel(FALLBACK_MODEL, sys, parts);
-      }
-      throw e;
+    const chosen = getModel();
+    const avail = await listModels();
+    const bad = badMap(), now = Date.now();
+    let cands = [chosen, ...PREF.filter((m) => m !== chosen)];
+    if (avail && avail.length) {
+      cands = cands.filter((m) => avail.includes(m));
+      // không có bản nào trong danh sách ưu tiên: lấy bản Flash mới nhất khóa này có
+      if (!cands.length) cands = avail.filter((m) => /flash/.test(m) && !/image|tts|live|audio|embed/.test(m)).sort().reverse().slice(0, 3);
     }
+    const fresh = cands.filter((m) => !(bad[m] > now));
+    if (fresh.length) cands = fresh;
+    if (!cands.length) throw new Error("Khóa này không dùng được mô hình Gemini nào để viết bài. Kiểm tra lại khóa trong Cài đặt AI.");
+    let last;
+    for (const m of cands.slice(0, 4)) {
+      try {
+        if (m !== chosen) busy("Đang viết bằng " + m);
+        return await callModel(m, sys, parts);
+      } catch (e) {
+        last = e;
+        if (!e.fallback) throw e;
+        markBad(m, e.status === 429 ? 3600e3 : 864e5);
+      }
+    }
+    throw last;
   }
   // đồng hồ chạy giây trong dòng trạng thái
   let timer = null, t0 = 0, busyMsg = "";
@@ -222,12 +266,12 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       const data = await resp.json().catch(() => ({}));
       const m = (Array.isArray(data) ? data[0] : data)?.error?.message || resp.statusText;
       if (resp.status === 400 && !noThink && /thinking/i.test(m)) return callModel(model, sys, parts, true);
-      const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; return er; };
+      const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; er.status = resp.status; return er; };
       if (resp.status === 400 && /API key/i.test(m)) throw fail("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.", false);
-      if (resp.status === 429) throw fail("Đã hết lượt dùng trong phút/ngày. Chờ một lát rồi thử lại.", true);
-      if (resp.status === 404) throw fail("Không tìm thấy mô hình \"" + model + "\". Đổi mô hình trong Cài đặt AI.", true);
-      if (resp.status === 403 || /free tier|billing|quota|not available/i.test(m)) throw fail("Mô hình " + model + " cần tài khoản trả phí: " + m, true);
-      throw fail("Lỗi từ Gemini: " + m, resp.status >= 500);
+      if (resp.status === 429) throw fail("Mô hình " + model + " đã hết lượt dùng trong phút/ngày. Chờ một lát rồi thử lại. (Google: " + m + ")", true);
+      if (resp.status === 404) throw fail("Khóa này không dùng được mô hình " + model + ". (Google: " + m + ")", true);
+      if (resp.status === 403 || /free tier|billing|quota|not available|not supported/i.test(m)) throw fail("Mô hình " + model + " không dùng được với khóa này. (Google: " + m + ")", true);
+      throw fail("Lỗi từ Gemini (" + model + "): " + m, resp.status >= 500);
     }
     // đọc dần kết quả (stream) để báo tiến độ
     const reader = resp.body.getReader(), dec = new TextDecoder();
