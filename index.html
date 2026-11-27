@@ -4,15 +4,20 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Viết tin bài – VKSND khu vực 3 – Quảng Trị</title>
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
   <div class="brand">
-    <div class="logo">VKS</div>
+    <img class="logo" src="logo.png" alt="Huy hiệu Kiểm sát">
     <div>
+      <p class="org">Viện kiểm sát nhân dân khu vực 3 – Quảng Trị</p>
       <h1>Viết tin bài tuyên truyền</h1>
-      <p>Viện kiểm sát nhân dân khu vực 3 – Quảng Trị</p>
+      <p class="motto">Thượng tôn pháp luật · Bảo vệ công lý · Phụng sự Nhân dân</p>
     </div>
   </div>
   <button id="btnSettings" class="ghost">⚙ Cài đặt AI</button>
@@ -33,8 +38,8 @@
       <label>Nội dung, ghi chú về hoạt động <span class="hint">(ngày, nơi, ai tham gia, nội dung, kết quả…)</span></label>
       <textarea id="noiDung" rows="9" placeholder="Ví dụ: Sáng 25/11/2026, đoàn do đ/c Cao Phạm Tuân – Phó Viện trưởng làm trưởng đoàn kiểm sát trực tiếp THAHS tại UBND xã Hòa Trạch. Ưu điểm:… Tồn tại:… Kiến nghị:…"></textarea>
 
-      <label>Tài liệu kèm theo <span class="hint">(biên bản, kết luận, kế hoạch… dạng .docx hoặc .txt)</span></label>
-      <input type="file" id="fileTaiLieu" accept=".docx,.txt" multiple>
+      <label>Tài liệu kèm theo <span class="hint">(biên bản, kết luận, kế hoạch… dạng .doc, .docx hoặc .txt)</span></label>
+      <input type="file" id="fileTaiLieu" accept=".doc,.docx,.txt" multiple>
       <div id="taiLieuList" class="small"></div>
 
       <label>Ảnh hoạt động <span class="hint">(ảnh rõ nhất sẽ đặt ngay sau đoạn 1, ở trang 1)</span></label>
@@ -44,9 +49,9 @@
 
     <!-- SỬA BÀI -->
     <div id="modeSua" hidden>
-      <label>Bài cần sửa <span class="hint">(dán chữ vào đây hoặc chọn file .docx)</span></label>
+      <label>Bài cần sửa <span class="hint">(dán chữ vào đây hoặc chọn file Word .doc / .docx)</span></label>
       <textarea id="baiGoc" rows="12" placeholder="Dán toàn văn bài viết…"></textarea>
-      <input type="file" id="fileBaiGoc" accept=".docx,.txt">
+      <input type="file" id="fileBaiGoc" accept=".doc,.docx,.txt">
       <div id="baiGocInfo" class="small"></div>
 
       <label>Mức sửa</label>
@@ -120,10 +125,11 @@
   </form>
 </dialog>
 
-<footer class="foot">VKSND khu vực 3 – Quảng Trị · Công cụ hỗ trợ Tổ tuyên truyền · Bài do AI soạn, cán bộ kiểm tra lại dữ kiện trước khi đăng</footer>
+<footer class="foot"><b>VKSND khu vực 3 – Quảng Trị</b> · Công cụ hỗ trợ Tổ tuyên truyền · Bài do AI soạn, cán bộ kiểm tra lại dữ kiện trước khi đăng</footer>
 
 <script src="lib/jszip.min.js"></script>
 <script src="lib/docx.js"></script>
+<script src="lib/docreader.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>

@@ -140,7 +140,12 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
   }
   async function readAny(file) {
     if (/\.docx$/i.test(file.name)) return readDocx(file);
-    if (/\.doc$/i.test(file.name)) throw new Error("File .doc (Word cũ) không đọc được trên trình duyệt. Mở bằng Word → Lưu thành .docx, hoặc dán chữ vào ô.");
+    if (/\.doc$/i.test(file.name)) {
+      const r = await DocReader.read(file);
+      const imgs = [];
+      for (const b of r.imageBlobs) { try { imgs.push(await loadImage(new File([b], "anh." + (b.type === "image/png" ? "png" : "jpg"), { type: b.type }))); } catch {} }
+      return { text: r.text, images: imgs };
+    }
     return { text: await file.text(), images: [] };
   }
   $("#fileTaiLieu").onchange = async (e) => {
@@ -223,7 +228,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
         parts.push({ text: prompt });
       } else {
         const bai = $("#baiGoc").value.trim();
-        if (!bai) throw new Error("Dán bài cần sửa hoặc chọn file .docx.");
+        if (!bai) throw new Error("Dán bài cần sửa hoặc chọn file Word.");
         sys = systemPrompt(-1);
         imgs = state.editImages.slice();
         const muc = document.querySelector('input[name="mucSua"]:checked').value;
