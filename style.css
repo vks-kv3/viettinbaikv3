@@ -118,3 +118,6 @@ dialog a{color:var(--red);font-weight:600}
 dialog::backdrop{background:rgba(20,20,40,.5);backdrop-filter:blur(2px)}
 .foot{text-align:center;color:var(--muted);font-size:12.5px;padding:14px 12px 28px}
 .foot b{color:var(--red)}
+
+.chk{display:flex;gap:8px;align-items:center;font-weight:600}
+.chk input{accent-color:var(--red);width:16px;height:16px}

@@ -34,6 +34,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 7. Tên đơn vị: lần đầu "Viện kiểm sát nhân dân khu vực 3 – Quảng Trị", các lần sau "VKSND khu vực 3". Chữ "khu vực" viết thường.
 8. Ảnh: chọn ảnh rõ nét, đúng trọng tâm nhất làm ảnh đầu (sẽ đặt ngay sau đoạn 1). Tối đa 4 ảnh. Mỗi ảnh một chú thích ngắn, mô tả đúng hoạt động.
 9. Văn bản thuần, không dùng markdown, không dùng dấu * hay #. Tít không có dấu chấm cuối.
+10. Tít bài mặc định viết IN HOA toàn bộ (ví dụ "VKSND KHU VỰC 3 KIỂM SÁT TRỰC TIẾP CÔNG TÁC THI HÀNH ÁN HÌNH SỰ TẠI UBND XÃ NAM GIANH"), trừ khi người dùng yêu cầu khác.
 
 ĐẦU RA: trả về đúng một đối tượng JSON:
 {
@@ -386,6 +387,8 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
   $("#reviseText").addEventListener("keydown", (e) => { if (e.key === "Enter") revise(); });
 
   /* ---------- Hiển thị ---------- */
+  // Tít in hoa toàn bộ (giữ dấu tiếng Việt); bỏ chọn "Tít in hoa" trong Tùy chọn thêm nếu muốn giữ nguyên
+  function upTitle(s) { return $("#titUpper")?.checked === false ? s : String(s).toLocaleUpperCase("vi"); }
   function clean(s) { return String(s || "").replace(/\*\*/g, "").replace(/^\s*[*#]\s+/, "").trim(); }
   function imageSlots(nPara, nImg) {
     // ảnh 1 sau đoạn 1; các ảnh sau rải sau đoạn 2, 3… (không sau đoạn cuối)
@@ -405,7 +408,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 
     const art = $("#article"); art.classList.remove("empty");
     const slots = imageSlots(paras.length, state.usedImages.length);
-    let html = `<h3 class="title" contenteditable="true" data-role="title">${esc(clean(r.title))}</h3>`;
+    let html = `<h3 class="title" contenteditable="true" data-role="title">${esc(upTitle(clean(r.title)))}</h3>`;
     paras.forEach((p, pi) => {
       if (p.startsWith("##")) html += `<p class="body sub" contenteditable="true" data-role="sub" style="text-indent:0;font-weight:700">${esc(clean(p.replace(/^#+/, "")))}</p>`;
       else html += `<p class="body" contenteditable="true" data-role="p">${esc(clean(p))}</p>`;
@@ -427,7 +430,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 
   function collect() {
     const art = $("#article");
-    const title = art.querySelector('[data-role="title"]')?.innerText.trim() || "";
+    const title = upTitle(art.querySelector('[data-role="title"]')?.innerText.trim() || "");
     const blocks = [], paragraphs = [], captions = [];
     for (const el of art.children) {
       const role = el.dataset.role;
