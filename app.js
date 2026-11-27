@@ -1,0 +1,384 @@
+/* Viết tin bài – VKSND khu vực 3 – Quảng Trị
+   Chạy hoàn toàn trên trình duyệt; gọi AI Gemini bằng khóa của người dùng (lưu ở localStorage). */
+(function () {
+  "use strict";
+  const D = window.TB_DATA;
+  const $ = (s) => document.querySelector(s);
+  const LS = {
+    get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+  };
+
+  const state = {
+    mode: "viet",
+    images: [],        // {name, dataUrl, b64, w, h}
+    docs: [],          // {name, text}
+    editImages: [],    // ảnh lấy ra từ file .docx cần sửa
+    result: null,      // {title, paragraphs, captions, image_order, notes, corrections}
+    usedImages: [],    // ảnh dùng trong bài theo thứ tự
+    lastRequest: null,
+  };
+
+  /* ---------- Quy tắc viết (gộp từ plugin Tin bài VKSND KV3) ---------- */
+  const RULES = `
+Bạn là cán bộ Tổ tuyên truyền của Viện kiểm sát nhân dân khu vực 3 – Quảng Trị, viết tin bài đăng cổng thông tin của đơn vị.
+
+QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
+1. Độ dài mặc định: bài GỌN 3–4 đoạn (khoảng 250–350 chữ), đủ mở bài – thân bài – kết bài, súc tích, không lặp ý, không kể lể chi tiết phụ (trừ khi yêu cầu độ dài khác).
+2. Thành phần đoàn / người tham dự đặt NGAY Ở ĐẦU BÀI: gộp vào cuối đoạn mở bài (với bài gọn) hoặc là đoạn 2. Không bao giờ đặt thành phần sau phần bối cảnh, sự việc. Sự việc xảy ra trước buổi làm việc thì kể sau, mở bằng "Trước đó, ngày …".
+3. Bắt buộc có ĐOẠN KẾT riêng ở cuối: nêu hiệu quả, kết quả cụ thể mà việc làm của VKSND khu vực 3 mang lại (gắn với dữ kiện trong bài), ý nghĩa, vai trò của Viện kiểm sát, phương hướng "Thời gian tới, VKSND khu vực 3 tiếp tục …". Không kết thúc bài ở đoạn thuật kết quả.
+4. KHÔNG BỊA DỮ KIỆN: không tự thêm số liệu, tên người, số văn bản, điều luật, mức án, ngày tháng, kết quả mà người dùng không đưa. Câu đánh giá, ý nghĩa thì được viết theo khuôn quen thuộc của đơn vị. Dữ kiện phụ còn thiếu thì viết chung ("Vừa qua", "cùng các đồng chí Kiểm sát viên") và ghi vào notes để người dùng bổ sung.
+5. ẨN DANH: bị can, bị cáo, bị hại, người làm chứng, đương sự, người phản ánh, trẻ em đều viết tắt họ tên (N.T.D), rà toàn bài không để sót tên thật. Tránh nêu chi tiết đời tư nhạy cảm của đương sự (quan hệ vợ chồng, nghi ngờ huyết thống…); viết khái quát.
+6. Không xem ảnh để đoán tên người. Chỉ dùng chi tiết trong ảnh khi thật rõ (băng rôn, biển tên cơ quan, bối cảnh).
+7. Tên đơn vị: lần đầu "Viện kiểm sát nhân dân khu vực 3 – Quảng Trị", các lần sau "VKSND khu vực 3". Chữ "khu vực" viết thường.
+8. Ảnh: chọn ảnh rõ nét, đúng trọng tâm nhất làm ảnh đầu (sẽ đặt ngay sau đoạn 1). Tối đa 4 ảnh. Mỗi ảnh một chú thích ngắn, mô tả đúng hoạt động.
+9. Văn bản thuần, không dùng markdown, không dùng dấu * hay #. Tít không có dấu chấm cuối.
+
+ĐẦU RA: trả về đúng một đối tượng JSON:
+{
+ "title": "tít bài",
+ "paragraphs": ["đoạn 1", "đoạn 2", ...],
+ "image_order": [chỉ số các ảnh được chọn, tính từ 0, ảnh quan trọng nhất trước],
+ "captions": ["chú thích cho từng ảnh theo đúng thứ tự image_order"],
+ "notes": ["điều người dùng cần kiểm tra hoặc bổ sung; để trống nếu không có"],
+ "corrections": [{"goc":"…","sua":"…","lydo":"…"}]   // chỉ dùng khi SỬA BÀI, còn lại để []
+}
+Đoạn có tiêu đề phụ (chỉ bài chuyên đề) thì viết thành phần tử riêng bắt đầu bằng "##" ví dụ "## Ưu điểm nổi bật".
+`;
+
+  function systemPrompt(sampleIdx) {
+    let samples;
+    if (sampleIdx >= 0) {
+      samples = [D.samples[sampleIdx]];
+    } else {
+      samples = D.samples;
+    }
+    const sTxt = samples.map((s) => `### Bài mẫu – ${s.title}\n${s.text}`).join("\n\n");
+    return RULES +
+      "\n\n===== CẨM NANG PHONG CÁCH CỦA ĐƠN VỊ =====\n" + D.phongCach +
+      "\n\n===== DANH MỤC THAM CHIẾU (lãnh đạo, địa bàn, căn cứ pháp lý, lỗi hay gặp) =====\n" + D.danhMuc +
+      "\n\n===== BÀI MẪU ĐÃ ĐĂNG (bám khung, giọng văn; nhưng độ dài và vị trí thành phần, đoạn kết theo QUY TẮC BẮT BUỘC) =====\n" + sTxt;
+  }
+
+  /* ---------- Giao diện ---------- */
+  function initSelect() {
+    const sel = $("#loaiTin");
+    sel.innerHTML = '<option value="-1">Tự nhận diện theo nội dung</option>' +
+      D.samples.map((s, i) => `<option value="${i}">${i + 1}. ${esc(s.title)}</option>`).join("");
+  }
+  function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+  function status(msg, cls) { const el = $("#status"); el.textContent = msg || ""; el.className = "status " + (cls || ""); }
+
+  document.querySelectorAll(".tab").forEach((t) => t.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach((x) => x.classList.remove("active"));
+    t.classList.add("active");
+    state.mode = t.dataset.mode;
+    $("#modeViet").hidden = state.mode !== "viet";
+    $("#modeSua").hidden = state.mode !== "sua";
+    $("#btnRun").textContent = state.mode === "viet" ? "✍ Viết bài" : "🔍 Sửa bài";
+  }));
+
+  // Cài đặt
+  const dlg = $("#dlgSettings");
+  $("#btnSettings").onclick = () => { $("#apiKey").value = LS.get("tb_key", ""); $("#model").value = LS.get("tb_model", "gemini-2.5-flash"); dlg.showModal(); };
+  $("#btnSaveKey").onclick = () => { LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model", $("#model").value.trim() || "gemini-2.5-flash"); status("Đã lưu cài đặt AI."); };
+
+  /* ---------- Ảnh ---------- */
+  function loadImage(file) {
+    return new Promise((res, rej) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const max = 1600;
+        let w = img.naturalWidth, h = img.naturalHeight;
+        const k = Math.min(1, max / Math.max(w, h));
+        w = Math.round(w * k); h = Math.round(h * k);
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        c.getContext("2d").drawImage(img, 0, 0, w, h);
+        const dataUrl = c.toDataURL("image/jpeg", 0.88);
+        URL.revokeObjectURL(url);
+        res({ name: file.name, dataUrl, b64: dataUrl.split(",")[1], w, h });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Không đọc được ảnh " + file.name)); };
+      img.src = url;
+    });
+  }
+  function renderThumbs() {
+    $("#anhPreview").innerHTML = state.images.map((im, i) =>
+      `<figure><img src="${im.dataUrl}" title="Ảnh ${i + 1}: ${esc(im.name)}"><button data-i="${i}" title="Bỏ ảnh">×</button></figure>`).join("");
+    $("#anhPreview").querySelectorAll("button").forEach((b) => b.onclick = () => { state.images.splice(+b.dataset.i, 1); renderThumbs(); });
+  }
+  $("#fileAnh").onchange = async (e) => {
+    for (const f of e.target.files) { try { state.images.push(await loadImage(f)); } catch (err) { status(err.message, "err"); } }
+    e.target.value = ""; renderThumbs();
+  };
+
+  /* ---------- Đọc .docx / .txt ---------- */
+  async function readDocx(file) {
+    const zip = await JSZip.loadAsync(file);
+    const xml = await zip.file("word/document.xml").async("string");
+    const doc = new DOMParser().parseFromString(xml, "application/xml");
+    const W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+    const paras = [];
+    for (const p of doc.getElementsByTagNameNS(W, "p")) {
+      let t = "";
+      for (const n of p.getElementsByTagNameNS(W, "*")) {
+        if (n.localName === "t") t += n.textContent;
+        else if (n.localName === "tab") t += "\t";
+        else if (n.localName === "br") t += "\n";
+      }
+      if (t.trim()) paras.push(t.trim());
+    }
+    // ảnh trong file
+    const imgs = [];
+    const media = Object.keys(zip.files).filter((k) => /^word\/media\/.+\.(jpe?g|png|gif|bmp|webp)$/i.test(k)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    for (const k of media) {
+      const blob = await zip.file(k).async("blob");
+      try { imgs.push(await loadImage(new File([blob], k.split("/").pop(), { type: "image/" + (k.split(".").pop().toLowerCase().replace("jpg", "jpeg")) }))); } catch {}
+    }
+    return { text: paras.join("\n\n"), images: imgs };
+  }
+  async function readAny(file) {
+    if (/\.docx$/i.test(file.name)) return readDocx(file);
+    if (/\.doc$/i.test(file.name)) throw new Error("File .doc (Word cũ) không đọc được trên trình duyệt. Mở bằng Word → Lưu thành .docx, hoặc dán chữ vào ô.");
+    return { text: await file.text(), images: [] };
+  }
+  $("#fileTaiLieu").onchange = async (e) => {
+    for (const f of e.target.files) {
+      try { const r = await readAny(f); state.docs.push({ name: f.name, text: r.text }); } catch (err) { status(err.message, "err"); }
+    }
+    e.target.value = "";
+    $("#taiLieuList").innerHTML = state.docs.map((d, i) => `📄 ${esc(d.name)} (${d.text.length} ký tự) <a href="#" data-i="${i}">bỏ</a>`).join("<br>");
+    $("#taiLieuList").querySelectorAll("a").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); state.docs.splice(+a.dataset.i, 1); $("#fileTaiLieu").onchange({ target: { files: [], value: "" } }); });
+  };
+  $("#fileBaiGoc").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try {
+      const r = await readAny(f);
+      $("#baiGoc").value = r.text; state.editImages = r.images;
+      $("#baiGocInfo").textContent = `Đã đọc ${f.name}` + (r.images.length ? ` – có ${r.images.length} ảnh, sẽ giữ lại trong bài sửa.` : "");
+    } catch (err) { status(err.message, "err"); }
+    e.target.value = "";
+  };
+
+  /* ---------- Gọi Gemini ---------- */
+  async function callGemini(sys, parts) {
+    const key = LS.get("tb_key", "");
+    if (!key) { $("#btnSettings").click(); throw new Error("Chưa có khóa API. Nhập khóa Gemini trong Cài đặt AI rồi bấm lại."); }
+    const model = LS.get("tb_model", "gemini-2.5-flash");
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const body = {
+      systemInstruction: { parts: [{ text: sys }] },
+      contents: [{ role: "user", parts }],
+      generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
+    };
+    let resp;
+    try {
+      resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
+    } catch { throw new Error("Không kết nối được tới Google Gemini. Kiểm tra mạng Internet."); }
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const m = data.error?.message || resp.statusText;
+      if (resp.status === 400 && /API key/i.test(m)) throw new Error("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.");
+      if (resp.status === 429) throw new Error("Đã hết lượt dùng miễn phí trong phút/ngày. Chờ một lát rồi thử lại, hoặc đổi sang mô hình gemini-2.5-flash.");
+      if (resp.status === 404) throw new Error("Không tìm thấy mô hình \"" + model + "\". Đổi mô hình trong Cài đặt AI.");
+      throw new Error("Lỗi từ Gemini: " + m);
+    }
+    const txt = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+    if (!txt) throw new Error("AI không trả về nội dung (có thể bị bộ lọc chặn). Thử lại hoặc bớt chi tiết nhạy cảm.");
+    return parseJSON(txt);
+  }
+  function parseJSON(t) {
+    t = t.trim().replace(/^```(?:json)?/i, "").replace(/```$/, "").trim();
+    try { return JSON.parse(t); } catch {}
+    const a = t.indexOf("{"), b = t.lastIndexOf("}");
+    if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
+    throw new Error("Không đọc được kết quả AI. Bấm lại lần nữa.");
+  }
+
+  const LEN = {
+    gon: "Độ dài: GỌN 3–4 đoạn.",
+    vua: "Độ dài: 5–6 đoạn, vẫn đủ mở – thân – kết.",
+    dai: "Độ dài: bài chuyên đề chi tiết, có thể có tiêu đề phụ (phần tử bắt đầu bằng ##).",
+  };
+
+  async function run() {
+    const btn = $("#btnRun"); btn.disabled = true;
+    try {
+      const extra = $("#yeuCau").value.trim();
+      const author = $("#tacGia").value.trim() || "VKSND khu vực 3";
+      let sys, parts = [], imgs;
+      if (state.mode === "viet") {
+        const nd = $("#noiDung").value.trim();
+        if (!nd && !state.docs.length) throw new Error("Nhập nội dung hoặc chọn tài liệu kèm theo.");
+        const idx = +$("#loaiTin").value;
+        sys = systemPrompt(idx);
+        imgs = state.images.slice();
+        let prompt = "NHIỆM VỤ: VIẾT TIN BÀI MỚI.\n" +
+          (idx >= 0 ? `Loại tin: ${D.samples[idx].title}.\n` : "Tự xác định loại tin phù hợp nhất trong các bài mẫu.\n") +
+          LEN[$("#doDai").value] + "\n" + (extra ? "Yêu cầu riêng: " + extra + "\n" : "") +
+          `Số ảnh gửi kèm: ${imgs.length} (đánh số 0..${Math.max(0, imgs.length - 1)} theo thứ tự).\n\n` +
+          "NỘI DUNG NGƯỜI DÙNG ĐƯA:\n" + (nd || "(không có)") +
+          state.docs.map((d) => `\n\n--- TÀI LIỆU: ${d.name} ---\n${d.text}`).join("");
+        parts.push({ text: prompt });
+      } else {
+        const bai = $("#baiGoc").value.trim();
+        if (!bai) throw new Error("Dán bài cần sửa hoặc chọn file .docx.");
+        sys = systemPrompt(-1);
+        imgs = state.editImages.slice();
+        const muc = document.querySelector('input[name="mucSua"]:checked').value;
+        const mucTxt = {
+          loi: "Mức SỬA LỖI: chỉ sửa chính tả, dấu câu, lặp từ, câu cụt, tên đơn vị, chức danh, viết hoa, ngày tháng, ẩn danh, chỗ tít và thân bài không khớp; giữ giọng tác giả, không viết lại câu đúng. Tuy vậy vẫn bắt buộc: chuyển đoạn thành phần lên đầu nếu đang nằm sau sự việc; bổ sung đoạn kết nêu hiệu quả nếu bài thiếu hoặc sơ sài.",
+          bientap: "Mức BIÊN TẬP LẠI: được sắp lại đoạn, viết lại mở bài và kết bài, đặt lại tít theo phong cách đơn vị.",
+          gon: "Mức VIẾT GỌN: đưa bài về 3–4 đoạn có mở bài (kèm thành phần) – thân bài – kết bài.",
+        }[muc];
+        const prompt = "NHIỆM VỤ: SỬA TIN BÀI CÓ SẴN.\n" + mucTxt + "\n" + (muc === "loi" ? "" : LEN[$("#doDai").value] + "\n") +
+          (extra ? "Yêu cầu riêng: " + extra + "\n" : "") +
+          "Không thêm dữ kiện mới, không đổi số liệu, mức án, tên người. Chỗ mâu thuẫn không rõ bên nào đúng thì giữ nguyên và ghi vào notes. Lỗi lọt tên thật đương sự luôn ghi lên đầu notes.\n" +
+          "Ghi từng chỗ sửa vào corrections (gộp lỗi cùng loại). Bài không có lỗi đáng kể thì nói rõ trong notes.\n" +
+          `Bài có ${imgs.length} ảnh (đánh số 0..). Dòng tác giả cuối bài (nếu có) KHÔNG đưa vào paragraphs.\n\nBÀI GỐC:\n` + bai;
+        parts.push({ text: prompt });
+      }
+      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.b64 } }));
+      status("AI đang soạn bài… (khoảng 15–40 giây)", "busy");
+      const r = await callGemini(sys, parts);
+      state.lastRequest = { sys, imgs };
+      show(r, imgs, author);
+      status("Xong. Đồng chí đọc lại, bấm vào chữ để sửa nếu cần, rồi tải file Word.");
+    } catch (err) {
+      status(err.message, "err");
+    } finally { btn.disabled = false; }
+  }
+  $("#btnRun").onclick = run;
+
+  async function revise() {
+    const ask = $("#reviseText").value.trim();
+    if (!ask || !state.result) return;
+    const btn = $("#btnRevise"); btn.disabled = true;
+    try {
+      const cur = collect();
+      const { sys, imgs } = state.lastRequest;
+      const prompt = "NHIỆM VỤ: CHỈNH LẠI BÀI DƯỚI ĐÂY theo yêu cầu của người dùng, vẫn giữ mọi QUY TẮC BẮT BUỘC.\nYêu cầu: " + ask +
+        "\n\nBÀI HIỆN TẠI:\nTít: " + cur.title + "\n" + cur.paragraphs.join("\n\n") +
+        `\n\nẢnh đang dùng (chỉ số trong danh sách ảnh gửi kèm): ${JSON.stringify(state.result.image_order || [])}; chú thích: ${JSON.stringify(cur.captions)}.` +
+        `\nSố ảnh gửi kèm: ${imgs.length}. corrections để [].`;
+      const parts = [{ text: prompt }];
+      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.b64 } }));
+      status("AI đang chỉnh bài…", "busy");
+      const r = await callGemini(sys, parts);
+      show(r, imgs, $("#tacGia").value.trim() || "VKSND khu vực 3");
+      $("#reviseText").value = "";
+      status("Đã chỉnh xong.");
+    } catch (err) { status(err.message, "err"); } finally { btn.disabled = false; }
+  }
+  $("#btnRevise").onclick = revise;
+  $("#reviseText").addEventListener("keydown", (e) => { if (e.key === "Enter") revise(); });
+
+  /* ---------- Hiển thị ---------- */
+  function clean(s) { return String(s || "").replace(/\*\*/g, "").replace(/^\s*[*#]\s+/, "").trim(); }
+  function imageSlots(nPara, nImg) {
+    // ảnh 1 sau đoạn 1; các ảnh sau rải sau đoạn 2, 3… (không sau đoạn cuối)
+    const slots = [];
+    for (let i = 0; i < nImg; i++) slots.push(i === 0 ? 0 : Math.min(i, Math.max(0, nPara - 2)));
+    return slots;
+  }
+  function show(r, imgs, author) {
+    const paras = (r.paragraphs || []).map((p) => String(p).trim()).filter(Boolean);
+    let order = (r.image_order || []).filter((i) => Number.isInteger(i) && i >= 0 && i < imgs.length);
+    order = [...new Set(order)];
+    if (!order.length && imgs.length) order = imgs.map((_, i) => i).slice(0, 4);
+    order = order.slice(0, 4);
+    const caps = r.captions || [];
+    state.result = { ...r, image_order: order };
+    state.usedImages = order.map((i, k) => ({ ...imgs[i], caption: clean(caps[k] || "") }));
+
+    const art = $("#article"); art.classList.remove("empty");
+    const slots = imageSlots(paras.length, state.usedImages.length);
+    let html = `<h3 class="title" contenteditable="true" data-role="title">${esc(clean(r.title))}</h3>`;
+    paras.forEach((p, pi) => {
+      if (p.startsWith("##")) html += `<p class="body sub" contenteditable="true" data-role="sub" style="text-indent:0;font-weight:700">${esc(clean(p.replace(/^#+/, "")))}</p>`;
+      else html += `<p class="body" contenteditable="true" data-role="p">${esc(clean(p))}</p>`;
+      state.usedImages.forEach((im, k) => {
+        if (slots[k] === pi) html += `<figure data-k="${k}"><img src="${im.dataUrl}"><figcaption contenteditable="true">${esc(im.caption)}</figcaption></figure>`;
+      });
+    });
+    html += `<p class="author" contenteditable="true" data-role="author">Tác giả bài viết: ${esc(author)}</p>`;
+    art.innerHTML = html;
+
+    const notes = (r.notes || []).filter((x) => String(x).trim());
+    $("#notes").innerHTML = notes.length ? `<div class="box"><b>Cần đồng chí kiểm tra:</b><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul></div>` : "";
+    const cor = (r.corrections || []).filter((c) => c && (c.goc || c.sua));
+    $("#corrections").innerHTML = cor.length ? `<div class="box"><b>Những chỗ đã sửa</b><table><tr><th>Gốc</th><th>Sửa thành</th><th>Lý do</th></tr>${cor.map((c) => `<tr><td>${esc(c.goc)}</td><td>${esc(c.sua)}</td><td>${esc(c.lydo)}</td></tr>`).join("")}</table></div>` : "";
+    $("#btnCopy").disabled = $("#btnWord").disabled = false;
+    $("#reviseBox").hidden = false;
+    art.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  function collect() {
+    const art = $("#article");
+    const title = art.querySelector('[data-role="title"]')?.innerText.trim() || "";
+    const blocks = [], paragraphs = [], captions = [];
+    for (const el of art.children) {
+      const role = el.dataset.role;
+      if (role === "p" || role === "sub") {
+        const t = el.innerText.trim(); if (!t) continue;
+        blocks.push({ type: role === "sub" ? "h" : "p", text: t });
+        paragraphs.push(role === "sub" ? "## " + t : t);
+      } else if (el.tagName === "FIGURE") {
+        const k = +el.dataset.k, cap = el.querySelector("figcaption").innerText.trim();
+        captions.push(cap);
+        blocks.push({ type: "img", img: state.usedImages[k], caption: cap });
+      }
+    }
+    const author = art.querySelector('[data-role="author"]')?.innerText.trim() || "";
+    return { title, blocks, paragraphs, captions, author };
+  }
+
+  /* ---------- Sao chép ---------- */
+  $("#btnCopy").onclick = async () => {
+    const c = collect();
+    const txt = [c.title, ...c.blocks.filter((b) => b.type !== "img").map((b) => b.text), c.author].join("\n\n");
+    try { await navigator.clipboard.writeText(txt); status("Đã sao chép toàn văn bài."); }
+    catch { status("Trình duyệt không cho sao chép tự động – bôi đen bài và Ctrl+C.", "err"); }
+  };
+
+  /* ---------- Xuất Word ---------- */
+  $("#btnWord").onclick = async () => {
+    try {
+      const c = collect();
+      const { Document, Packer, Paragraph, TextRun, ImageRun, AlignmentType } = docx;
+      const F = "Times New Roman";
+      const run = (text, o = {}) => new TextRun({ text, font: F, size: o.size || 28, bold: o.bold, italics: o.italic });
+      const children = [];
+      children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 240, line: 288 }, children: [run(c.title, { bold: true })] }));
+      for (const b of c.blocks) {
+        if (b.type === "p") {
+          children.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, indent: { firstLine: 720 }, spacing: { after: 120, line: 288 }, children: [run(b.text)] }));
+        } else if (b.type === "h") {
+          children.push(new Paragraph({ alignment: AlignmentType.JUSTIFIED, spacing: { before: 60, after: 120, line: 288 }, children: [run(b.text, { bold: true })] }));
+        } else if (b.type === "img" && b.img) {
+          const bytes = Uint8Array.from(atob(b.img.b64), (ch) => ch.charCodeAt(0));
+          // rộng 15 cm (≈567 px ở 96 dpi); ảnh dọc giới hạn cao 11 cm để còn nằm ở trang 1
+          let w = 567, h = Math.round(567 * b.img.h / b.img.w);
+          if (h > 416) { h = 416; w = Math.round(416 * b.img.w / b.img.h); }
+          children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 60, after: 60 }, keepNext: true, children: [new ImageRun({ type: "jpg", data: bytes, transformation: { width: w, height: h } })] }));
+          if (b.caption) children.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 160 }, children: [run(b.caption, { italic: true, size: 26 })] }));
+        }
+      }
+      children.push(new Paragraph({ alignment: AlignmentType.RIGHT, spacing: { before: 120 }, children: [run(c.author, { italic: true, bold: true })] }));
+      const doc = new Document({
+        styles: { default: { document: { run: { font: F, size: 28 } } } },
+        sections: [{ properties: { page: { size: { width: 11906, height: 16838 }, margin: { top: 1134, bottom: 1134, left: 1701, right: 1134 } } }, children }],
+      });
+      const blob = await Packer.toBlob(doc);
+      const name = (c.title || "Tin bai").replace(/[\\/:*?"<>|]/g, "").replace(/\s+/g, " ").slice(0, 90).trim() + ".docx";
+      const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+      status("Đã tải file Word: " + name);
+    } catch (err) { status("Không tạo được file Word: " + err.message, "err"); }
+  };
+
+  initSelect();
+  if (!LS.get("tb_key", "")) status("Lần đầu dùng: bấm ⚙ Cài đặt AI để nhập khóa Gemini (miễn phí).");
+})();

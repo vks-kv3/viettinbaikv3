@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Viết tin bài – VKSND khu vực 3 – Quảng Trị</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">VKS</div>
+    <div>
+      <h1>Viết tin bài tuyên truyền</h1>
+      <p>Viện kiểm sát nhân dân khu vực 3 – Quảng Trị</p>
+    </div>
+  </div>
+  <button id="btnSettings" class="ghost">⚙ Cài đặt AI</button>
+</header>
+
+<main class="wrap">
+  <section class="panel" id="inputPanel">
+    <div class="tabs">
+      <button class="tab active" data-mode="viet">✍ Viết bài mới</button>
+      <button class="tab" data-mode="sua">🔍 Sửa bài có sẵn</button>
+    </div>
+
+    <!-- VIẾT BÀI -->
+    <div id="modeViet">
+      <label>Loại tin</label>
+      <select id="loaiTin"></select>
+
+      <label>Nội dung, ghi chú về hoạt động <span class="hint">(ngày, nơi, ai tham gia, nội dung, kết quả…)</span></label>
+      <textarea id="noiDung" rows="9" placeholder="Ví dụ: Sáng 25/11/2026, đoàn do đ/c Cao Phạm Tuân – Phó Viện trưởng làm trưởng đoàn kiểm sát trực tiếp THAHS tại UBND xã Hòa Trạch. Ưu điểm:… Tồn tại:… Kiến nghị:…"></textarea>
+
+      <label>Tài liệu kèm theo <span class="hint">(biên bản, kết luận, kế hoạch… dạng .docx hoặc .txt)</span></label>
+      <input type="file" id="fileTaiLieu" accept=".docx,.txt" multiple>
+      <div id="taiLieuList" class="small"></div>
+
+      <label>Ảnh hoạt động <span class="hint">(ảnh rõ nhất sẽ đặt ngay sau đoạn 1, ở trang 1)</span></label>
+      <input type="file" id="fileAnh" accept="image/*" multiple>
+      <div id="anhPreview" class="thumbs"></div>
+    </div>
+
+    <!-- SỬA BÀI -->
+    <div id="modeSua" hidden>
+      <label>Bài cần sửa <span class="hint">(dán chữ vào đây hoặc chọn file .docx)</span></label>
+      <textarea id="baiGoc" rows="12" placeholder="Dán toàn văn bài viết…"></textarea>
+      <input type="file" id="fileBaiGoc" accept=".docx,.txt">
+      <div id="baiGocInfo" class="small"></div>
+
+      <label>Mức sửa</label>
+      <div class="radios">
+        <label><input type="radio" name="mucSua" value="loi" checked> Sửa lỗi, giữ giọng tác giả</label>
+        <label><input type="radio" name="mucSua" value="bientap"> Biên tập lại kỹ</label>
+        <label><input type="radio" name="mucSua" value="gon"> Viết gọn 3–4 đoạn</label>
+      </div>
+    </div>
+
+    <details class="more">
+      <summary>Tùy chọn thêm</summary>
+      <label>Độ dài</label>
+      <select id="doDai">
+        <option value="gon" selected>Gọn: 3–4 đoạn (mặc định)</option>
+        <option value="vua">Vừa: 5–6 đoạn</option>
+        <option value="dai">Chi tiết: bài chuyên đề, có tiêu đề phụ</option>
+      </select>
+      <label>Dòng tác giả</label>
+      <input type="text" id="tacGia" value="VKSND khu vực 3">
+      <label>Yêu cầu riêng cho bài này <span class="hint">(không bắt buộc)</span></label>
+      <input type="text" id="yeuCau" placeholder="Ví dụ: tít viết hoa toàn bộ; nhấn mạnh kết quả kiến nghị…">
+    </details>
+
+    <button id="btnRun" class="primary">✍ Viết bài</button>
+    <div id="status" class="status"></div>
+  </section>
+
+  <section class="panel" id="outPanel">
+    <div class="outHead">
+      <h2>Bài viết</h2>
+      <div class="actions">
+        <button id="btnCopy" class="ghost" disabled>📋 Sao chép</button>
+        <button id="btnWord" class="primary" disabled>⬇ Tải file Word</button>
+      </div>
+    </div>
+    <div id="notes"></div>
+    <article id="article" class="article empty">
+      <p class="placeholder">Bài viết sẽ hiện ở đây. Đồng chí có thể bấm vào chữ để sửa trực tiếp trước khi tải file Word.</p>
+    </article>
+    <div id="corrections"></div>
+    <div id="reviseBox" hidden>
+      <label>Muốn chỉnh thêm? <span class="hint">(ví dụ: "đưa thành phần lên đầu", "kết bài nhấn mạnh hiệu quả hơn")</span></label>
+      <div class="row">
+        <input type="text" id="reviseText" placeholder="Nhập yêu cầu chỉnh…">
+        <button id="btnRevise" class="primary">Chỉnh</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<dialog id="dlgSettings">
+  <form method="dialog">
+    <h3>Cài đặt AI (Google Gemini)</h3>
+    <p class="small">Trang dùng AI Gemini của Google. Lấy khóa miễn phí tại
+      <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+      (đăng nhập Gmail → <b>Create API key</b> → sao chép). Khóa chỉ lưu trên trình duyệt của máy này, không gửi đi đâu ngoài Google.</p>
+    <label>Khóa API (API key)</label>
+    <input type="password" id="apiKey" placeholder="AIza…" autocomplete="off">
+    <label>Mô hình</label>
+    <input type="text" id="model" list="models" value="gemini-2.5-flash">
+    <datalist id="models">
+      <option value="gemini-2.5-flash">
+      <option value="gemini-2.5-pro">
+      <option value="gemini-flash-latest">
+    </datalist>
+    <div class="row end">
+      <button value="cancel" class="ghost">Đóng</button>
+      <button id="btnSaveKey" value="default" class="primary">Lưu</button>
+    </div>
+  </form>
+</dialog>
+
+<footer class="foot">VKSND khu vực 3 – Quảng Trị · Công cụ hỗ trợ Tổ tuyên truyền · Bài do AI soạn, cán bộ kiểm tra lại dữ kiện trước khi đăng</footer>
+
+<script src="lib/jszip.min.js"></script>
+<script src="lib/docx.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
