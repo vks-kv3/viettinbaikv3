@@ -47,13 +47,25 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 Đoạn có tiêu đề phụ (chỉ bài chuyên đề) thì viết thành phần tử riêng bắt đầu bằng "##" ví dụ "## Ưu điểm nổi bật".
 `;
 
-  function systemPrompt(sampleIdx) {
+  // Chọn bài mẫu gần nhất theo nội dung (thay vì gửi cả 25 bài) để AI đọc ít hơn, viết nhanh hơn
+  const norm = (s) => String(s).toLowerCase().normalize("NFC").replace(/[^\p{L}\p{N}\s]/gu, " ");
+  function pickSamples(text, n) {
+    const words = new Set(norm(text).split(/\s+/).filter((w) => w.length > 1));
+    const bigrams = new Set(); const ws = norm(text).split(/\s+/).filter(Boolean);
+    for (let i = 0; i < ws.length - 1; i++) bigrams.add(ws[i] + " " + ws[i + 1]);
+    const scored = D.samples.map((s, i) => {
+      const t = norm(s.title), body = norm(s.text);
+      let sc = 0;
+      for (const b of bigrams) { if (t.includes(b)) sc += 6; else if (body.includes(b)) sc += 1; }
+      return { i, sc };
+    }).sort((x, y) => y.sc - x.sc);
+    return scored.slice(0, n).map((x) => x.i);
+  }
+  function systemPrompt(sampleIdx, hint) {
     let samples;
-    if (sampleIdx >= 0) {
-      samples = [D.samples[sampleIdx]];
-    } else {
-      samples = D.samples;
-    }
+    if (Array.isArray(sampleIdx)) samples = sampleIdx.map((i) => D.samples[i]);
+    else if (sampleIdx >= 0) samples = [D.samples[sampleIdx]];
+    else samples = pickSamples(hint || "", 2).map((i) => D.samples[i]);
     const sTxt = samples.map((s) => `### Bài mẫu – ${s.title}\n${s.text}`).join("\n\n");
     return RULES +
       "\n\n===== CẨM NANG PHONG CÁCH CỦA ĐƠN VỊ =====\n" + D.phongCach +
@@ -98,7 +110,11 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
         c.getContext("2d").drawImage(img, 0, 0, w, h);
         const dataUrl = c.toDataURL("image/jpeg", 0.88);
         URL.revokeObjectURL(url);
-        res({ name: file.name, dataUrl, b64: dataUrl.split(",")[1], w, h });
+        // bản nhỏ 1024px gửi cho AI (nhanh hơn), bản 1600px giữ cho file Word
+        const k2 = Math.min(1, 1024 / Math.max(w, h));
+        const c2 = document.createElement("canvas"); c2.width = Math.round(w * k2); c2.height = Math.round(h * k2);
+        c2.getContext("2d").drawImage(c, 0, 0, c2.width, c2.height);
+        res({ name: file.name, dataUrl, b64: dataUrl.split(",")[1], aiB64: c2.toDataURL("image/jpeg", 0.8).split(",")[1], w, h });
       };
       img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("Không đọc được ảnh " + file.name)); };
       img.src = url;
@@ -169,32 +185,43 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 
   /* ---------- Gọi Gemini ---------- */
   async function callGemini(sys, parts) {
-    const model = getModel();
+    let model = getModel();
+    // nếu mô hình đã chọn vừa lỗi hết lượt/trả phí trong 1 giờ qua thì đi thẳng bản dự phòng, khỏi chờ 2 lần
+    const until = +LS.get("tb_fb_until", 0);
+    if (model !== FALLBACK_MODEL && until > Date.now() && LS.get("tb_fb_model", "") === model) model = FALLBACK_MODEL;
     try { return await callModel(model, sys, parts); }
     catch (e) {
       if (model !== FALLBACK_MODEL && e.fallback) {
-        status("Mô hình " + model + " chưa dùng được với khóa này – đang viết bằng Gemini 2.5 Flash…", "busy");
+        LS.set("tb_fb_until", String(Date.now() + 3600e3)); LS.set("tb_fb_model", model);
+        busy("Mô hình " + model + " chưa dùng được với khóa này – đang viết bằng Gemini 2.5 Flash");
         return await callModel(FALLBACK_MODEL, sys, parts);
       }
       throw e;
     }
   }
-  async function callModel(model, sys, parts) {
+  // đồng hồ chạy giây trong dòng trạng thái
+  let timer = null, t0 = 0, busyMsg = "";
+  function busy(msg) { busyMsg = msg; if (!timer) { t0 = Date.now(); timer = setInterval(tick, 500); } tick(); }
+  function tick() { status(busyMsg + " · " + Math.round((Date.now() - t0) / 1000) + " giây", "busy"); }
+  function idle() { clearInterval(timer); timer = null; }
+
+  async function callModel(model, sys, parts, noThink) {
     const key = LS.get("tb_key", "");
     if (!key) { $("#btnSettings").click(); throw new Error("Chưa có khóa API. Nhập khóa Gemini trong Cài đặt AI rồi bấm lại."); }
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
-    const body = {
-      systemInstruction: { parts: [{ text: sys }] },
-      contents: [{ role: "user", parts }],
-      generationConfig: model.startsWith("gemini-4") ? { responseMimeType: "application/json" } : { responseMimeType: "application/json", temperature: 0.4 },
-    };
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`;
+    const gc = { responseMimeType: "application/json" };
+    if (!model.startsWith("gemini-4")) gc.temperature = 0.4;
+    // viết tin bài không cần suy nghĩ lâu: để mức thấp cho nhanh
+    if (!noThink) gc.thinkingConfig = { thinkingLevel: "low" };
+    const body = { systemInstruction: { parts: [{ text: sys }] }, contents: [{ role: "user", parts }], generationConfig: gc };
     let resp;
     try {
       resp = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": key }, body: JSON.stringify(body) });
     } catch { throw new Error("Không kết nối được tới Google Gemini. Kiểm tra mạng Internet."); }
-    const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      const m = data.error?.message || resp.statusText;
+      const data = await resp.json().catch(() => ({}));
+      const m = (Array.isArray(data) ? data[0] : data)?.error?.message || resp.statusText;
+      if (resp.status === 400 && !noThink && /thinking/i.test(m)) return callModel(model, sys, parts, true);
       const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; return er; };
       if (resp.status === 400 && /API key/i.test(m)) throw fail("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.", false);
       if (resp.status === 429) throw fail("Đã hết lượt dùng trong phút/ngày. Chờ một lát rồi thử lại.", true);
@@ -202,8 +229,27 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       if (resp.status === 403 || /free tier|billing|quota|not available/i.test(m)) throw fail("Mô hình " + model + " cần tài khoản trả phí: " + m, true);
       throw fail("Lỗi từ Gemini: " + m, resp.status >= 500);
     }
-    const txt = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
-    if (!txt) throw new Error("AI không trả về nội dung (có thể bị bộ lọc chặn). Thử lại hoặc bớt chi tiết nhạy cảm.");
+    // đọc dần kết quả (stream) để báo tiến độ
+    const reader = resp.body.getReader(), dec = new TextDecoder();
+    let buf = "", txt = "", blocked = "";
+    busy("AI đang viết (" + model + ")");
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, { stream: true });
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1);
+        if (!line.startsWith("data:")) continue;
+        try {
+          const ev = JSON.parse(line.slice(5));
+          for (const p of ev.candidates?.[0]?.content?.parts || []) if (p.text && !p.thought) txt += p.text;
+          if (ev.promptFeedback?.blockReason) blocked = ev.promptFeedback.blockReason;
+        } catch {}
+      }
+      if (txt) busyMsg = "AI đang viết (" + model + ") – " + txt.length + " ký tự";
+    }
+    if (!txt) throw new Error(blocked ? "Nội dung bị bộ lọc của Google chặn. Bớt chi tiết nhạy cảm rồi thử lại." : "AI không trả về nội dung. Bấm lại lần nữa.");
     return parseJSON(txt);
   }
   function parseJSON(t) {
@@ -232,7 +278,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
         const nd = $("#noiDung").value.trim();
         if (!nd && !state.docs.length) throw new Error("Nhập nội dung hoặc chọn tài liệu kèm theo.");
         const idx = +$("#loaiTin").value;
-        sys = systemPrompt(idx);
+        sys = systemPrompt(idx, nd + " " + state.docs.map((d) => d.text).join(" ").slice(0, 4000));
         imgs = state.images.slice();
         let prompt = "NHIỆM VỤ: VIẾT TIN BÀI MỚI.\n" +
           (idx >= 0 ? `Loại tin: ${D.samples[idx].title}.\n` : "Tự xác định loại tin phù hợp nhất trong các bài mẫu.\n") +
@@ -244,7 +290,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       } else {
         const bai = $("#baiGoc").value.trim();
         if (!bai) throw new Error("Dán bài cần sửa hoặc chọn file Word.");
-        sys = systemPrompt(-1);
+        sys = systemPrompt(-1, bai.slice(0, 4000));
         imgs = state.editImages.slice();
         const muc = document.querySelector('input[name="mucSua"]:checked').value;
         const mucTxt = {
@@ -259,14 +305,15 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
           `Bài có ${imgs.length} ảnh (đánh số 0..). Dòng tác giả cuối bài (nếu có) KHÔNG đưa vào paragraphs.\n\nBÀI GỐC:\n` + bai;
         parts.push({ text: prompt });
       }
-      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.b64 } }));
-      status("AI đang soạn bài… (khoảng 15–40 giây)", "busy");
+      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.aiB64 || im.b64 } }));
+      busy("Đang gửi cho AI");
       const r = await callGemini(sys, parts);
       state.lastRequest = { sys, imgs };
       show(r, imgs, author);
-      status("Xong. Đồng chí đọc lại, bấm vào chữ để sửa nếu cần, rồi tải file Word.");
+      const sec = Math.round((Date.now() - t0) / 1000); idle();
+      status("Xong sau " + sec + " giây. Đồng chí đọc lại, bấm vào chữ để sửa nếu cần, rồi tải file Word.");
     } catch (err) {
-      status(err.message, "err");
+      idle(); status(err.message, "err");
     } finally { btn.disabled = false; }
   }
   $("#btnRun").onclick = run;
@@ -283,13 +330,13 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
         `\n\nẢnh đang dùng (chỉ số trong danh sách ảnh gửi kèm): ${JSON.stringify(state.result.image_order || [])}; chú thích: ${JSON.stringify(cur.captions)}.` +
         `\nSố ảnh gửi kèm: ${imgs.length}. corrections để [].`;
       const parts = [{ text: prompt }];
-      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.b64 } }));
-      status("AI đang chỉnh bài…", "busy");
+      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.aiB64 || im.b64 } }));
+      busy("Đang gửi yêu cầu chỉnh");
       const r = await callGemini(sys, parts);
       show(r, imgs, $("#tacGia").value.trim() || "VKSND khu vực 3");
       $("#reviseText").value = "";
-      status("Đã chỉnh xong.");
-    } catch (err) { status(err.message, "err"); } finally { btn.disabled = false; }
+      idle(); status("Đã chỉnh xong.");
+    } catch (err) { idle(); status(err.message, "err"); } finally { btn.disabled = false; }
   }
   $("#btnRevise").onclick = revise;
   $("#reviseText").addEventListener("keydown", (e) => { if (e.key === "Enter") revise(); });
