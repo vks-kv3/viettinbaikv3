@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=2">
+<link rel="stylesheet" href="style.css?v=3">
 </head>
 <body>
 <header class="top">
@@ -111,13 +111,14 @@
       (đăng nhập Gmail → <b>Create API key</b> → sao chép). Khóa chỉ lưu trên trình duyệt của máy này, không gửi đi đâu ngoài Google.</p>
     <label>Khóa API (API key)</label>
     <input type="password" id="apiKey" placeholder="AIza…" autocomplete="off">
-    <label>Mô hình</label>
-    <input type="text" id="model" list="models" value="gemini-2.5-flash">
-    <datalist id="models">
-      <option value="gemini-2.5-flash">
-      <option value="gemini-2.5-pro">
-      <option value="gemini-flash-latest">
-    </datalist>
+    <label>Mô hình AI</label>
+    <select id="model">
+      <option value="gemini-3.8-flash">Gemini 3.8 Flash – mới nhất, viết tốt, nhanh (khuyên dùng)</option>
+      <option value="gemini-4-argon">Gemini 4 Argon – mạnh nhất, chỉ dùng với tài khoản trả phí</option>
+      <option value="gemini-3.6-flash">Gemini 3.6 Flash – đời trước, tiết kiệm</option>
+      <option value="gemini-2.5-flash">Gemini 2.5 Flash – bản cũ, có gói miễn phí</option>
+    </select>
+    <p class="small">Nếu mô hình đã chọn báo hết lượt hoặc không dùng được với khóa của đồng chí, trang tự chuyển sang Gemini 2.5 Flash (miễn phí) cho lần viết đó.</p>
     <div class="row end">
       <button value="cancel" class="ghost">Đóng</button>
       <button id="btnSaveKey" value="default" class="primary">Lưu</button>
@@ -131,6 +132,6 @@
 <script src="lib/docx.js"></script>
 <script src="lib/docreader.js?v=2"></script>
 <script src="data.js"></script>
-<script src="app.js?v=2"></script>
+<script src="app.js?v=3"></script>
 </body>
 </html>

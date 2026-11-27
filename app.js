@@ -4,6 +4,7 @@
   "use strict";
   const D = window.TB_DATA;
   const $ = (s) => document.querySelector(s);
+  const DEFAULT_MODEL = "gemini-3.8-flash", FALLBACK_MODEL = "gemini-2.5-flash";
   const LS = {
     get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -80,8 +81,8 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 
   // Cài đặt
   const dlg = $("#dlgSettings");
-  $("#btnSettings").onclick = () => { $("#apiKey").value = LS.get("tb_key", ""); $("#model").value = LS.get("tb_model", "gemini-2.5-flash"); dlg.showModal(); };
-  $("#btnSaveKey").onclick = () => { LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model", $("#model").value.trim() || "gemini-2.5-flash"); status("Đã lưu cài đặt AI."); };
+  $("#btnSettings").onclick = () => { $("#apiKey").value = LS.get("tb_key", ""); $("#model").value = getModel(); dlg.showModal(); };
+  $("#btnSaveKey").onclick = () => { LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model3", $("#model").value || DEFAULT_MODEL); status("Đã lưu cài đặt AI."); };
 
   /* ---------- Ảnh ---------- */
   function loadImage(file) {
@@ -168,14 +169,24 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
 
   /* ---------- Gọi Gemini ---------- */
   async function callGemini(sys, parts) {
+    const model = getModel();
+    try { return await callModel(model, sys, parts); }
+    catch (e) {
+      if (model !== FALLBACK_MODEL && e.fallback) {
+        status("Mô hình " + model + " chưa dùng được với khóa này – đang viết bằng Gemini 2.5 Flash…", "busy");
+        return await callModel(FALLBACK_MODEL, sys, parts);
+      }
+      throw e;
+    }
+  }
+  async function callModel(model, sys, parts) {
     const key = LS.get("tb_key", "");
     if (!key) { $("#btnSettings").click(); throw new Error("Chưa có khóa API. Nhập khóa Gemini trong Cài đặt AI rồi bấm lại."); }
-    const model = LS.get("tb_model", "gemini-2.5-flash");
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
     const body = {
       systemInstruction: { parts: [{ text: sys }] },
       contents: [{ role: "user", parts }],
-      generationConfig: { responseMimeType: "application/json", temperature: 0.4 },
+      generationConfig: model.startsWith("gemini-4") ? { responseMimeType: "application/json" } : { responseMimeType: "application/json", temperature: 0.4 },
     };
     let resp;
     try {
@@ -184,10 +195,12 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
       const m = data.error?.message || resp.statusText;
-      if (resp.status === 400 && /API key/i.test(m)) throw new Error("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.");
-      if (resp.status === 429) throw new Error("Đã hết lượt dùng miễn phí trong phút/ngày. Chờ một lát rồi thử lại, hoặc đổi sang mô hình gemini-2.5-flash.");
-      if (resp.status === 404) throw new Error("Không tìm thấy mô hình \"" + model + "\". Đổi mô hình trong Cài đặt AI.");
-      throw new Error("Lỗi từ Gemini: " + m);
+      const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; return er; };
+      if (resp.status === 400 && /API key/i.test(m)) throw fail("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.", false);
+      if (resp.status === 429) throw fail("Đã hết lượt dùng trong phút/ngày. Chờ một lát rồi thử lại.", true);
+      if (resp.status === 404) throw fail("Không tìm thấy mô hình \"" + model + "\". Đổi mô hình trong Cài đặt AI.", true);
+      if (resp.status === 403 || /free tier|billing|quota|not available/i.test(m)) throw fail("Mô hình " + model + " cần tài khoản trả phí: " + m, true);
+      throw fail("Lỗi từ Gemini: " + m, resp.status >= 500);
     }
     const txt = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
     if (!txt) throw new Error("AI không trả về nội dung (có thể bị bộ lọc chặn). Thử lại hoặc bớt chi tiết nhạy cảm.");
@@ -200,6 +213,8 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
     if (a >= 0 && b > a) return JSON.parse(t.slice(a, b + 1));
     throw new Error("Không đọc được kết quả AI. Bấm lại lần nữa.");
   }
+
+  function getModel() { return LS.get("tb_model3", DEFAULT_MODEL); }
 
   const LEN = {
     gon: "Độ dài: GỌN 3–4 đoạn.",
