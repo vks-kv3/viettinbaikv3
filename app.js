@@ -15,6 +15,7 @@
     images: [],        // {name, dataUrl, b64, w, h}
     docs: [],          // {name, text}
     editImages: [],    // ảnh lấy ra từ file .docx cần sửa
+    editPages: [],     // trang scan của bài cần sửa (PDF scan)
     result: null,      // {title, paragraphs, captions, image_order, notes, corrections}
     usedImages: [],    // ảnh dùng trong bài theo thứ tự
     lastRequest: null,
@@ -172,22 +173,32 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       for (const b of r.imageBlobs) { try { imgs.push(await loadImage(new File([b], "anh." + (b.type === "image/png" ? "png" : "jpg"), { type: b.type }))); } catch {} }
       return { text: r.text, images: imgs };
     }
+    if (/\.pdf$/i.test(file.name) || file.type === "application/pdf") {
+      status("Đang đọc file PDF " + file.name + "…", "busy");
+      const r = await PdfReader.read(file);
+      const pages = [];
+      for (const b of r.pageBlobs) { try { pages.push(await loadImage(new File([b], "trang.jpg", { type: "image/jpeg" }))); } catch {} }
+      status(r.scanned ? `PDF ${file.name} là bản scan – AI sẽ đọc ${pages.length}/${r.pages} trang đầu.` : `Đã đọc PDF ${file.name} (${r.pages} trang).`);
+      return { text: r.text, images: [], pages, scanned: r.scanned, pageCount: r.pages };
+    }
     return { text: await file.text(), images: [] };
   }
   $("#fileTaiLieu").onchange = async (e) => {
     for (const f of e.target.files) {
-      try { const r = await readAny(f); state.docs.push({ name: f.name, text: r.text }); } catch (err) { status(err.message, "err"); }
+      try { const r = await readAny(f); state.docs.push({ name: f.name, text: r.text, pages: r.pages || [] }); } catch (err) { status(err.message, "err"); }
     }
     e.target.value = "";
-    $("#taiLieuList").innerHTML = state.docs.map((d, i) => `📄 ${esc(d.name)} (${d.text.length} ký tự) <a href="#" data-i="${i}">bỏ</a>`).join("<br>");
+    $("#taiLieuList").innerHTML = state.docs.map((d, i) => `📄 ${esc(d.name)} (${d.pages && d.pages.length && !d.text ? d.pages.length + " trang scan" : d.text.length + " ký tự"}) <a href="#" data-i="${i}">bỏ</a>`).join("<br>");
     $("#taiLieuList").querySelectorAll("a").forEach((a) => a.onclick = (ev) => { ev.preventDefault(); state.docs.splice(+a.dataset.i, 1); $("#fileTaiLieu").onchange({ target: { files: [], value: "" } }); });
   };
   $("#fileBaiGoc").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try {
       const r = await readAny(f);
-      $("#baiGoc").value = r.text; state.editImages = r.images;
-      $("#baiGocInfo").textContent = `Đã đọc ${f.name}` + (r.images.length ? ` – có ${r.images.length} ảnh, sẽ giữ lại trong bài sửa.` : "");
+      $("#baiGoc").value = r.text; state.editImages = r.images; state.editPages = r.scanned ? (r.pages || []) : [];
+      $("#baiGocInfo").textContent = r.scanned
+        ? `Đã đọc ${f.name}: đây là bản scan, không có chữ để dán vào ô – AI sẽ tự đọc ${state.editPages.length} trang đầu khi bấm Sửa bài.`
+        : `Đã đọc ${f.name}` + (r.images.length ? ` – có ${r.images.length} ảnh, sẽ giữ lại trong bài sửa.` : "");
     } catch (err) { status(err.message, "err"); }
     e.target.value = "";
   };
@@ -318,25 +329,29 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
     try {
       const extra = $("#yeuCau").value.trim();
       const author = $("#tacGia").value.trim() || "VKSND khu vực 3";
-      let sys, parts = [], imgs;
+      let sys, parts = [], imgs, docPages = [];
       if (state.mode === "viet") {
         const nd = $("#noiDung").value.trim();
         if (!nd && !state.docs.length) throw new Error("Nhập nội dung hoặc chọn tài liệu kèm theo.");
         const idx = +$("#loaiTin").value;
         sys = systemPrompt(idx, nd + " " + state.docs.map((d) => d.text).join(" ").slice(0, 4000));
         imgs = state.images.slice();
+        docPages = state.docs.flatMap((d) => d.pages || []).slice(0, 6);
         let prompt = "NHIỆM VỤ: VIẾT TIN BÀI MỚI.\n" +
           (idx >= 0 ? `Loại tin: ${D.samples[idx].title}.\n` : "Tự xác định loại tin phù hợp nhất trong các bài mẫu.\n") +
           LEN[$("#doDai").value] + "\n" + (extra ? "Yêu cầu riêng: " + extra + "\n" : "") +
           `Số ảnh gửi kèm: ${imgs.length} (đánh số 0..${Math.max(0, imgs.length - 1)} theo thứ tự).\n\n` +
           "NỘI DUNG NGƯỜI DÙNG ĐƯA:\n" + (nd || "(không có)") +
-          state.docs.map((d) => `\n\n--- TÀI LIỆU: ${d.name} ---\n${d.text}`).join("");
+          state.docs.map((d) => `\n\n--- TÀI LIỆU: ${d.name} ---\n${d.text || (d.pages && d.pages.length ? "(bản scan – xem các ảnh trang tài liệu gửi kèm)" : "")}`).join("") +
+          (docPages.length ? `\n\nSau ${imgs.length} ảnh hoạt động là ${docPages.length} ảnh TRANG TÀI LIỆU SCAN (chỉ số ${imgs.length}..${imgs.length + docPages.length - 1}): đọc kỹ để lấy dữ kiện, KHÔNG chọn các ảnh này vào image_order.` : "");
         parts.push({ text: prompt });
       } else {
-        const bai = $("#baiGoc").value.trim();
-        if (!bai) throw new Error("Dán bài cần sửa hoặc chọn file Word.");
+        let bai = $("#baiGoc").value.trim();
+        if (!bai && !state.editPages.length) throw new Error("Dán bài cần sửa hoặc chọn file Word / PDF.");
+        if (!bai) bai = "(Bài gốc là bản scan, nằm trong các ảnh TRANG TÀI LIỆU gửi kèm sau ảnh của bài – hãy đọc chính xác toàn văn rồi sửa.)";
         sys = systemPrompt(-1, bai.slice(0, 4000));
         imgs = state.editImages.slice();
+        docPages = state.editPages.slice(0, 6);
         const muc = document.querySelector('input[name="mucSua"]:checked').value;
         const mucTxt = {
           loi: "Mức SỬA LỖI: chỉ sửa chính tả, dấu câu, lặp từ, câu cụt, tên đơn vị, chức danh, viết hoa, ngày tháng, ẩn danh, chỗ tít và thân bài không khớp; giữ giọng tác giả, không viết lại câu đúng. Tuy vậy vẫn bắt buộc: chuyển đoạn thành phần lên đầu nếu đang nằm sau sự việc; bổ sung đoạn kết nêu hiệu quả nếu bài thiếu hoặc sơ sài.",
@@ -350,7 +365,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
           `Bài có ${imgs.length} ảnh (đánh số 0..). Dòng tác giả cuối bài (nếu có) KHÔNG đưa vào paragraphs.\n\nBÀI GỐC:\n` + bai;
         parts.push({ text: prompt });
       }
-      imgs.slice(0, 10).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.aiB64 || im.b64 } }));
+      imgs.slice(0, 8).concat(docPages).forEach((im) => parts.push({ inlineData: { mimeType: "image/jpeg", data: im.aiB64 || im.b64 } }));
       busy("Đang gửi cho AI");
       const r = await callGemini(sys, parts);
       state.lastRequest = { sys, imgs };

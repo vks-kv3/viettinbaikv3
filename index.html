@@ -38,8 +38,8 @@
       <label>Nội dung, ghi chú về hoạt động <span class="hint">(ngày, nơi, ai tham gia, nội dung, kết quả…)</span></label>
       <textarea id="noiDung" rows="9" placeholder="Ví dụ: Sáng 25/11/2026, đoàn do đ/c Cao Phạm Tuân – Phó Viện trưởng làm trưởng đoàn kiểm sát trực tiếp THAHS tại UBND xã Hòa Trạch. Ưu điểm:… Tồn tại:… Kiến nghị:…"></textarea>
 
-      <label>Tài liệu kèm theo <span class="hint">(biên bản, kết luận, kế hoạch… dạng .doc, .docx hoặc .txt)</span></label>
-      <input type="file" id="fileTaiLieu" accept=".doc,.docx,.txt" multiple>
+      <label>Tài liệu kèm theo <span class="hint">(biên bản, kết luận, kế hoạch… dạng Word .doc/.docx, PDF hoặc .txt)</span></label>
+      <input type="file" id="fileTaiLieu" accept=".doc,.docx,.pdf,.txt" multiple>
       <div id="taiLieuList" class="small"></div>
 
       <label>Ảnh hoạt động <span class="hint">(ảnh rõ nhất sẽ đặt ngay sau đoạn 1, ở trang 1)</span></label>
@@ -49,9 +49,9 @@
 
     <!-- SỬA BÀI -->
     <div id="modeSua" hidden>
-      <label>Bài cần sửa <span class="hint">(dán chữ vào đây hoặc chọn file Word .doc / .docx)</span></label>
+      <label>Bài cần sửa <span class="hint">(dán chữ vào đây hoặc chọn file Word .doc/.docx hoặc PDF)</span></label>
       <textarea id="baiGoc" rows="12" placeholder="Dán toàn văn bài viết…"></textarea>
-      <input type="file" id="fileBaiGoc" accept=".doc,.docx,.txt">
+      <input type="file" id="fileBaiGoc" accept=".doc,.docx,.pdf,.txt">
       <div id="baiGocInfo" class="small"></div>
 
       <label>Mức sửa</label>
@@ -131,8 +131,9 @@
 
 <script src="lib/jszip.min.js"></script>
 <script src="lib/docx.js"></script>
+<script src="lib/pdfreader.js?v=1"></script>
 <script src="lib/docreader.js?v=2"></script>
 <script src="data.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=7"></script>
 </body>
 </html>
