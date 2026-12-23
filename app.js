@@ -97,7 +97,7 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
   const dlg = $("#dlgSettings");
   $("#btnSettings").onclick = () => { $("#apiKey").value = LS.get("tb_key", ""); $("#model").value = getModel(); dlg.showModal(); };
   $("#btnSaveKey").onclick = async () => {
-    LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model3", $("#model").value || DEFAULT_MODEL); LS.set("tb_bad", "{}");
+    LS.set("tb_key", $("#apiKey").value.trim()); LS.set("tb_model3", $("#model").value || DEFAULT_MODEL); LS.set("tb_bad2", "{}");
     status("Đang kiểm tra khóa…", "busy");
     const list = await listModels(true);
     if (!list) { status("Không kiểm tra được khóa. Kiểm tra lại khóa hoặc mạng Internet.", "err"); return; }
@@ -226,8 +226,8 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       return list;
     } catch { return null; }
   }
-  const badMap = () => { try { return JSON.parse(LS.get("tb_bad", "{}")) || {}; } catch { return {}; } };
-  function markBad(model, ms) { const b = badMap(); b[model] = Date.now() + ms; LS.set("tb_bad", JSON.stringify(b)); }
+  const badMap = () => { try { return JSON.parse(LS.get("tb_bad2", "{}")) || {}; } catch { return {}; } };
+  function markBad(model, ms) { const b = badMap(); b[model] = Date.now() + ms; LS.set("tb_bad2", JSON.stringify(b)); }
 
   async function callGemini(sys, parts) {
     const chosen = getModel();
@@ -242,16 +242,33 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
     const fresh = cands.filter((m) => !(bad[m] > now));
     if (fresh.length) cands = fresh;
     if (!cands.length) throw new Error("Khóa này không dùng được mô hình Gemini nào để viết bài. Kiểm tra lại khóa trong Cài đặt AI.");
-    let last;
-    for (const m of cands.slice(0, 4)) {
-      try {
-        if (m !== chosen) busy("Đang viết bằng " + m);
-        return await callModel(m, sys, parts);
-      } catch (e) {
-        last = e;
-        if (!e.fallback) throw e;
-        markBad(m, e.status === 429 ? 3600e3 : 864e5);
+    let last, overloaded = 0;
+    const tried = [];
+    for (const m of cands.slice(0, 8)) {
+      tried.push(m);
+      // mỗi mô hình: nếu Google báo quá tải tạm thời thì chờ rồi thử lại tối đa 2 lần
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          if (m !== chosen || attempt) busy((attempt ? "Gemini đang quá tải – thử lại lần " + (attempt + 1) + " bằng " : "Đang viết bằng ") + m);
+          return await callModel(m, sys, parts);
+        } catch (e) {
+          last = e;
+          if (!e.fallback) throw e;
+          if (e.transient && attempt < 2) {
+            const wait = attempt ? 6 : 3;
+            busy("Gemini (" + m + ") đang quá tải, chờ " + wait + " giây rồi thử lại");
+            await new Promise((r) => setTimeout(r, wait * 1000));
+            continue;
+          }
+          if (e.transient) overloaded++;
+          // quá tải: tạm bỏ qua 3 phút; hết lượt: 15 phút; không dùng được: 1 ngày
+          markBad(m, e.transient ? 180e3 : e.status === 429 ? 900e3 : 864e5);
+          break;
+        }
       }
+    }
+    if (overloaded && overloaded === tried.length) {
+      throw new Error("Máy chủ Gemini của Google đang quá tải (đã thử " + tried.join(", ") + "). Đây là lỗi tạm thời phía Google, đồng chí chờ 1–2 phút rồi bấm lại, hoặc dùng bản viết bằng Claude.");
     }
     throw last;
   }
@@ -278,7 +295,9 @@ QUY TẮC BẮT BUỘC (ưu tiên cao nhất, cao hơn cả bài mẫu):
       const data = await resp.json().catch(() => ({}));
       const m = (Array.isArray(data) ? data[0] : data)?.error?.message || resp.statusText;
       if (resp.status === 400 && !noThink && /thinking/i.test(m)) return callModel(model, sys, parts, true);
-      const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; er.status = resp.status; return er; };
+      const fail = (msg, fb) => { const er = new Error(msg); er.fallback = fb; er.status = resp.status;
+        er.transient = resp.status >= 500 || /high demand|overloaded|unavailable|try again later/i.test(m); return er; };
+      if (resp.status >= 500 || /high demand|overloaded/i.test(m)) throw fail("Gemini (" + model + ") đang quá tải tạm thời. (Google: " + m + ")", true);
       if (resp.status === 400 && /API key/i.test(m)) throw fail("Khóa API không đúng. Kiểm tra lại trong Cài đặt AI.", false);
       if (resp.status === 429) throw fail("Mô hình " + model + " đã hết lượt dùng trong phút/ngày. Chờ một lát rồi thử lại. (Google: " + m + ")", true);
       if (resp.status === 404) throw fail("Khóa này không dùng được mô hình " + model + ". (Google: " + m + ")", true);
